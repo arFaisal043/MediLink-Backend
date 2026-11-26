@@ -1,199 +1,370 @@
-import { Role, UserStatus } from "../../../../generated/prisma/enums";
+import bcrypt from "bcryptjs";
+import {OAuth2Client, TokenPayload} from "google-auth-library";
+import statusCode from "http-status";
+import type { JwtPayload, SignOptions } from "jsonwebtoken";
+import { AuthProvider, Role, UserStatus } from "../../../../generated/prisma/enums";
 import config from "../../config";
 import { prisma } from "../../lib/prisma";
 import { CustomError } from "../../utils/customError";
-import { ILoginUserPayload, IRegisterPatientPayload, IRequestUser } from "./auth.interface";
-import bcrypt from "bcryptjs";
-import statusCode from "http-status";
 import { jwtUtils } from "../../utils/jwt";
-import { JwtPayload, SignOptions } from "jsonwebtoken";
+import type {
+	IGoogleLoginPayload,
+	ILoginUserPayload,
+	IRegisterPatientPayload,
+	IRequestUser,
+} from "./auth.interface";
+import { googleClient } from "../../lib/google.auth";
 
 const registerPatient = async (payload: IRegisterPatientPayload) => {
-    const {name, password} = payload;
-    const email = payload.email.trim().toLowerCase(); // trim() -> remove white space
+	const { name, password } = payload;
+	const email = payload.email.trim().toLowerCase(); // trim() -> remove white space
 
-    if (!email) {
-        console.log("Email is required");
-    }
+	if (!email) {
+		console.log("Email is required");
+	}
 
-    // _________ Is user exist or not? 
-    // prisma.user -> from prisma model
-    const isUserExists = await prisma.user.findUnique({
-        where: {email}
-    })
+	// _________ Is user exist or not?
+	// prisma.user -> from prisma model
+	const isUserExists = await prisma.user.findUnique({
+		where: { email },
+	});
 
-    if(isUserExists) {
-        throw new CustomError('User with this email already exists', statusCode.BAD_REQUEST);
-    }
+	if (isUserExists) {
+		throw new CustomError(
+			"User with this email already exists",
+			statusCode.BAD_REQUEST,
+		);
+	}
 
-    // _________ Hash Password 
-    const hashPassword = await bcrypt.hash(password, Number(config.bcrypt_salt_rounds) || 10);
+	// _________ Hash Password
+	const hashPassword = await bcrypt.hash(
+		password,
+		Number(config.bcrypt_salt_rounds) || 10,
+	);
 
-    // _________ Create user  
-    const createUser = await prisma.user.create({
-        data: {
-            name,
-            email,
-            password: hashPassword,
-            role: Role.PATIENT,
-            status: UserStatus.ACTIVE,
-            emailVerified: false,
-            patient: {
-                create: {name, email}
-            },
-        },
-        // for not show pass on response
-        omit: {password: true},
-        include: {patient: true}
-    })
+	// _________ Create user
+	const createUser = await prisma.user.create({
+		data: {
+			name,
+			email,
+			password: hashPassword,
+			role: Role.PATIENT,
+			status: UserStatus.ACTIVE,
+			emailVerified: false,
+			patient: {
+				create: { name, email },
+			},
+		},
+		// for not show pass on response
+		omit: { password: true },
+		include: { patient: true },
+	});
 
-    const {patient, ...user} = createUser;
+	const { patient, ...user } = createUser;
 
-    const jwtPayload = {
-        userId: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role
-    }
+	const jwtPayload = {
+		userId: user.id,
+		name: user.name,
+		email: user.email,
+		role: user.role,
+	};
 
-    // _________ Create Access Token
-    const accessToken = jwtUtils.createToken(
-        jwtPayload,
-        config.jwt_access_secret,
-        config.jwt_access_expires_in as SignOptions
-    )
+	// _________ Create Access Token
+	const accessToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_access_secret,
+		config.jwt_access_expires_in as SignOptions,
+	);
 
-    // _________ Create Refresh Token
-    const refreshToken = jwtUtils.createToken(
-        jwtPayload,
-        config.jwt_refresh_secret,
-        config.jwt_refresh_expires_in as SignOptions
-    )
+	// _________ Create Refresh Token
+	const refreshToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_refresh_secret,
+		config.jwt_refresh_expires_in as SignOptions,
+	);
 
-    return {
-        user,
-        patient,
-        accessToken,
-        refreshToken
-    }
-}
+	return {
+		user,
+		patient,
+		accessToken,
+		refreshToken,
+	};
+};
 
 const loginUser = async (payload: ILoginUserPayload) => {
-    const { password } = payload;
-    const email = payload.email.trim().toLowerCase();
+	const { password } = payload;
+	const email = payload.email.trim().toLowerCase();
 
-    const user = await prisma.user.findUnique({
-        where: { email },
-    })
+	const user = await prisma.user.findUnique({
+		where: { email },
+	});
 
-    if (!user) {
-        throw new Error('User not found');
-    }
+	if (!user) {
+		throw new CustomError("User not found", statusCode.NOT_FOUND);
+	}
 
-    if (user.status === UserStatus.BLOCKED) {
-        throw new Error('User is blocked');
-    }
+	if (user.status === UserStatus.BLOCKED) {
+		throw new CustomError("User is blocked", statusCode.FORBIDDEN);
+	}
 
-    if (user.isDeleted || user.status === UserStatus.DELETED) {
-        throw new Error('User is deleted');
-    }
+	if (user.isDeleted || user.status === UserStatus.DELETED) {
+		throw new CustomError("User is deleted", statusCode.FORBIDDEN);
+	}
 
-    const isPasswordMatched = await bcrypt.compare(password, user.password)
+	if (user.password === null && user.googleId !== null) {
+    	throw new CustomError(
+			"User Already Has Account Registered With Google. Try To Login With Google.", 
+			statusCode.BAD_REQUEST)
+  	}
 
-    if (!isPasswordMatched) {
-        throw new Error('Invalid credentials');
-    }
+	const isPasswordMatched = await bcrypt.compare(password, user.password as string);
 
-    const jwtPayload = {
-        userId: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role
-    }
+	if (!isPasswordMatched) {
+		throw new CustomError("Invalid credentials", statusCode.UNAUTHORIZED);
+	}
 
-    const accessToken = jwtUtils.createToken(
-        jwtPayload,
-        config.jwt_access_secret,
-        config.jwt_access_expires_in as SignOptions
-    );
+	const jwtPayload = {
+		userId: user.id,
+		name: user.name,
+		email: user.email,
+		role: user.role,
+	};
 
-    const refreshToken = jwtUtils.createToken(
-        jwtPayload,
-        config.jwt_refresh_secret,
-        config.jwt_refresh_expires_in as SignOptions
-    );
+	const accessToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_access_secret,
+		config.jwt_access_expires_in as SignOptions,
+	);
 
-    return {
-        accessToken,
-        refreshToken
-    }
-}
+	const refreshToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_refresh_secret,
+		config.jwt_refresh_expires_in as SignOptions,
+	);
+
+	return {
+		accessToken,
+		refreshToken,
+	};
+};
 
 const getMe = async (user: IRequestUser) => {
-    const isUserExists = await prisma.user.findUnique({
-        where: {
-            id: user.userId,
-        },
-        include: {
-            patient: true,
-        },
-        omit: {
-            password: true,
-        },
-    })
+	const isUserExists = await prisma.user.findUnique({
+		where: {
+			id: user.userId,
+		},
+		include: {
+			patient: true,
+		},
+		omit: {
+			password: true,
+		},
+	});
 
-    if (!isUserExists) {
-        throw new Error('User not found')
-    }
+	if (!isUserExists) {
+		throw new CustomError("User not found", statusCode.NOT_FOUND);
+	}
 
-    return isUserExists
-}
+	return isUserExists;
+};
 
 const refreshToken = async (token: string) => {
-    const verifiedRefreshToken = jwtUtils.verifyToken(token, config.jwt_refresh_secret);
+	const verifiedRefreshToken = jwtUtils.verifyToken(
+		token,
+		config.jwt_refresh_secret,
+	);
 
-    if (!verifiedRefreshToken.success || !verifiedRefreshToken.data) {
-        throw new Error(config.node_env === 'development' ? verifiedRefreshToken.error : 'Invalid refresh token');
-    }
+	if (!verifiedRefreshToken.success || !verifiedRefreshToken.data) {
+		throw new CustomError(
+			config.node_env === "development"
+				? verifiedRefreshToken.error
+				: "Invalid refresh token",
+				statusCode.UNAUTHORIZED
+		);
+	}
 
-    const data = verifiedRefreshToken.data as JwtPayload;
+	const data = verifiedRefreshToken.data as JwtPayload;
 
-    const user = await prisma.user.findUnique({
-        where: { id: data.userId },
-    })
+	const user = await prisma.user.findUnique({
+		where: { id: data.userId },
+	});
 
-    if (!user || user.isDeleted || user.status !== UserStatus.ACTIVE) {
-        throw new Error('User is inactive or not found');
-    }
+	if (!user || user.isDeleted || user.status !== UserStatus.ACTIVE) {
+		throw new CustomError("User is inactive or not found", statusCode.UNAUTHORIZED);
+	}
 
-    const jwtPayload = {
-        userId: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role
-    }
+	const jwtPayload = {
+		userId: user.id,
+		name: user.name,
+		email: user.email,
+		role: user.role,
+	};
 
-    const accessToken = jwtUtils.createToken(
-        jwtPayload,
-        config.jwt_access_secret,
-        config.jwt_access_expires_in as SignOptions
-    );
+	const accessToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_access_secret,
+		config.jwt_access_expires_in as SignOptions,
+	);
 
-    const refreshToken = jwtUtils.createToken(
-        jwtPayload,
-        config.jwt_refresh_secret,
-        config.jwt_refresh_expires_in as SignOptions
-    );
+	const refreshToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_refresh_secret,
+		config.jwt_refresh_expires_in as SignOptions,
+	);
 
-    return {
-        accessToken,
-        refreshToken
-    }
+	return {
+		accessToken,
+		refreshToken,
+	};
+};
+
+const googleLogin = async (payload: IGoogleLoginPayload) => {
+
+	// 1. Verify the Google ID token
+	let googleIdTokenPayload: TokenPayload | null | undefined = null;
+
+	try {
+		const ticket = await googleClient.verifyIdToken({
+			idToken: payload.idToken,
+			audience: config.google_client_id
+		})
+
+		googleIdTokenPayload = ticket.getPayload();
+		// googleIdTokenPayload?.picture/name/email/etc..
+	} catch (error) {
+		console.log("Google ID Token Verification Failed.", error);
+		throw new CustomError("Invalid or Expires Google Id Token", statusCode.UNAUTHORIZED);
+	}
+
+	if(!googleIdTokenPayload) {
+		throw new CustomError("Invalid or Expires Google Id Token", statusCode.UNAUTHORIZED);
+	}
+
+	if(!googleIdTokenPayload.email) {
+		throw new CustomError("Google Email Not Found", statusCode.BAD_REQUEST);
+	}
+
+	if(!googleIdTokenPayload.name) {
+		throw new CustomError("Google Email User Name Not Found", statusCode.BAD_REQUEST);
+	}
+
+	// user already linked to Google
+	const ifPatientExistWithGoogleAuth = await prisma.user.findUnique({
+		where: {
+			email: googleIdTokenPayload.email,
+			role: Role.PATIENT,
+			googleId: googleIdTokenPayload.sub
+		}
+	})
+
+	let user = ifPatientExistWithGoogleAuth;
+
+	// if patient not login with email credential, then check is login with google auth?
+	if(!ifPatientExistWithGoogleAuth) {
+
+		// email exists but only as a credential account
+		const ifPatientExistWithCredentials = await prisma.user.findUnique({
+			where: {
+				email: googleIdTokenPayload.email,
+				role: Role.PATIENT,
+				authProvider: AuthProvider.CREDENTIAL
+			}
+		})
+
+		if(ifPatientExistWithCredentials) {
+
+			if (!ifPatientExistWithCredentials.emailVerified) {
+        		throw new CustomError("Email Not Verified", statusCode.FORBIDDEN);
+      		}
+
+			if(ifPatientExistWithCredentials.status === UserStatus.BLOCKED) {
+				throw new CustomError("User is Blocked", statusCode.FORBIDDEN);
+			}
+
+			if(ifPatientExistWithCredentials.isDeleted || ifPatientExistWithCredentials.status === UserStatus.DELETED) {
+				throw new CustomError("User is Deleted", statusCode.FORBIDDEN);
+			}
+
+			// when user register with google, they not have password
+			if(user?.password === null && user.googleId !== null) {
+				throw new CustomError(
+					"User already has account registered with google. Try to login with google",
+					statusCode.FORBIDDEN
+				)
+			}
+
+			user = await prisma.user.update({
+				where: {
+					id: ifPatientExistWithCredentials.id
+				},
+				data: {
+					googleId: googleIdTokenPayload.sub
+				}
+			})
+		}
+		else {
+			// if user not registered by credential and also google auth
+
+			user = await prisma.user.create({
+			data: {
+				name: googleIdTokenPayload.name,
+				email: googleIdTokenPayload.email,
+				role: Role.PATIENT,
+				googleId: googleIdTokenPayload.sub,
+				authProvider: AuthProvider.GOOGLE,
+				emailVerified: true,
+				patient: {
+					create: {
+						name: googleIdTokenPayload.name,
+						email: googleIdTokenPayload.email,
+					}
+				}
+			}
+		})
+		}
+	}
+
+	if(!user) {
+		throw new CustomError("User not found", statusCode.NOT_FOUND);
+	}
+
+	if(user.status === UserStatus.BLOCKED) {
+		throw new CustomError("User is Blocked", statusCode.FORBIDDEN);
+	}
+
+	if(user.isDeleted || user.status === UserStatus.DELETED) {
+		throw new CustomError("User is Deleted", statusCode.FORBIDDEN);
+	}
+
+	const jwtPayload = {
+		userId: user.id,
+		name: user.name,
+		email: user.email,
+		role: user.role,
+	};
+
+	const accessToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_access_secret,
+		config.jwt_access_expires_in as SignOptions,
+	);
+
+	const refreshToken = jwtUtils.createToken(
+		jwtPayload,
+		config.jwt_refresh_secret,
+		config.jwt_refresh_expires_in as SignOptions,
+	);
+
+	return {
+		accessToken,
+		refreshToken,
+	};
 }
 
 export const AuthService = {
-    registerPatient,
-    loginUser,
-    getMe,
-    refreshToken
-}
+	registerPatient,
+	loginUser,
+	getMe,
+	refreshToken,
+	googleLogin
+};

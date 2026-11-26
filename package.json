@@ -10,9 +10,14 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "tsx watch ./src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "format:check": "npx biome format ./src",
+    "format:fix": "npx biome format --write ./src",
+    "lint:check": "npx biome lint ./src",
+    "lint:fix": "npx biome lint --write ./src"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.7",
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
@@ -33,6 +38,7 @@
     "dotenv": "^18.0.9",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.3",
+    "google-auth-library": "^11.3.4",
     "helmet": "^8.3.0",
     "http-status": "^2.1.0",
     "jsonwebtoken": "^9.0.3",
