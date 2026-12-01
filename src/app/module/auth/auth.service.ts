@@ -52,7 +52,7 @@ const registerPatient = async (payload: IRegisterPatientPayload) => {
 			status: UserStatus.ACTIVE,
 			emailVerified: false,
 			patient: {
-				create: { name, email },
+				create: { ...payload.patient, name, email },
 			},
 		},
 		// for not show pass on response
