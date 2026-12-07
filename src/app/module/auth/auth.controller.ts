@@ -10,13 +10,15 @@ import { PatientRegisterZodSchema } from "./auth.validation";
 
 const registerPatient = catchAsync(async (req: Request, res: Response) => {
 	// const payload = req.body;
-	const payload = PatientRegisterZodSchema.safeParse(req.body);
+	// const payload = PatientRegisterZodSchema.safeParse(req.body);
 
-	if(!payload.success) {
-		throw new Error(payload.error.issues[0]?.message);
-	}
+	// if(!payload.success) {
+	// 	throw new Error(payload.error.issues[0]?.message);
+	// }
 
-	const result = await AuthService.registerPatient(payload.data);
+	const payload = req.body;
+
+	const result = await AuthService.registerPatient(payload);
 
 	const { accessToken, refreshToken, user, patient } = result;
 
@@ -49,6 +51,7 @@ const registerPatient = catchAsync(async (req: Request, res: Response) => {
 
 const loginUser = catchAsync(async (req: Request, res: Response) => {
 	const payload = req.body;
+	console.log(req.body)
 	const result = await AuthService.loginUser(payload);
 
 	const { accessToken, refreshToken } = result;

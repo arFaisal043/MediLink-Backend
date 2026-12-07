@@ -1,13 +1,17 @@
-import { Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
 import { AuthController } from "./auth.controller";
 import { auth } from "../../middleware/auth.middleware";
 import { Role } from "../../../../generated/prisma/enums";
+import { PatientLoginZodSchema, PatientRegisterZodSchema } from "./auth.validation";
+import { catchAsync } from "../../utils/catchAsync";
+import z from "zod";
+import { validateRequest } from "../../middleware/validateRequest";
 
 const router = Router();
 
-router.post("/register", AuthController.registerPatient);
+router.post("/register", validateRequest(PatientRegisterZodSchema), AuthController.registerPatient);
 
-router.post("/login", AuthController.loginUser);
+router.post("/login", validateRequest(PatientLoginZodSchema), AuthController.loginUser);
 
 router.get(
 	"/me",
