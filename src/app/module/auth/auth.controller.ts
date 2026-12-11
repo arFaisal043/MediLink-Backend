@@ -159,10 +159,20 @@ const googleLogin = catchAsync(async (req: Request, res: Response) => {
 	});
 })
 
+const forgotPassword = catchAsync(async (req: Request, res: Response) => {
+	const result = await AuthService.forgotPassword();
+})
+
+const resetPassword = catchAsync(async (req: Request, res: Response) => {
+	const result = await AuthService.resetPassword();
+})
+
 export const AuthController = {
 	registerPatient,
 	loginUser,
 	getMe,
 	refreshToken,
-	googleLogin
+	googleLogin,
+	forgotPassword,
+	resetPassword
 };

@@ -8,6 +8,8 @@ import cors from "cors";
 import { globalErrorHandler } from "./app/middleware/globalErrorHandler";
 import { notFound } from "./app/middleware/notFound";
 import { AuthRoutes } from "./app/module/auth/auth.route";
+import { redisClient } from "./app/lib/redis";
+import crypto from "crypto";
 
 const app: Application = express();
 
@@ -55,8 +57,30 @@ app.get("/", (req: Request, res: Response) => {
 	});
 });
 
+// ___________ Test Routes
+app.get("/test", (req: Request, res: Response) => {
+
+	// OTP Test
+	// redisClient.set("otp: user1@gmail.com", "123456", {
+	// 	expiration: {
+	// 		type: "EX",
+	// 		value: 60
+	// 	}
+	// })
+
+	// Random Digit Generate (min <= n < max)
+	const otp = crypto.randomInt(111111, 1000000); // 111111 <= n < 999999
+
+	res.json({
+		status: "OK",
+		message: "This routes for testing",
+		data: otp
+	});
+});
+
 // API
 app.use("/api/v1/auth", AuthRoutes);
+
 
 app.use(notFound);
 app.use(globalErrorHandler);
