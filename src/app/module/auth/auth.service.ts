@@ -19,6 +19,8 @@ import { googleClient } from "../../lib/google.auth";
 import crypto from "crypto";
 import { redisClient } from "../../lib/redis";
 import { transporter } from "../../lib/nodemailer";
+import ejs from 'ejs';
+import path from "path";
 
 
 const registerPatient = async (payload: IRegisterPatientPayload) => {
@@ -407,12 +409,25 @@ const forgotPassword = async (payload: IForgotPasswordPayload) => {
 		}
 	});
 
+	// Email Template
+	const templatePath = path.join(process.cwd(), "src/app/templates/forgot-password.ejs");
+
+	const html = await ejs.renderFile(templatePath, {
+		appName: 'AR Faisal',
+  		userName: isUserExists.name,
+  		userEmail: isUserExists.email,
+  		otp: otp,            
+  		expiryTime: '5 minutes',
+  		supportUrl: 'https://medilink.com/support'
+	})
+
 	// send email for Reset password OTP
 	await transporter.sendMail({
 		from: config.email_sender,
 		to: isUserExists.email,
-		subject: "Forget Password",
-		text: `Your OTP is ${otp}`
+		subject: "Your Reset Password verification code",
+		// html: `<h1>Your OTP is ${otp}</h1>`
+		html
 	})
 }
 
@@ -476,12 +491,26 @@ const resetPassword = async (payload: IResetPasswordPayload) => {
 	// After update user, delete opt
 	await redisClient.del([key]);
 
+
+	// email template
+	const templatePath = path.join(process.cwd(), "src/app/templates/reset-password.ejs");
+
+	const html = await ejs.renderFile(templatePath, {
+		appName: 'AR Faisal',
+  		userName: isUserExists.name,
+  		userEmail: isUserExists.email,
+		changedAt: new Date().toUTCString(),
+  		supportEmail: 'support@medilink.com',
+  		supportUrl: 'https://medilink.com/support'
+	})
+
+
 	// send email for Reset password OTP
 	await transporter.sendMail({
 		from: config.email_sender,
 		to: isUserExists.email,
 		subject: "Reset Password Successfully!",
-		text: "Your Password Is Changed"
+		html
 	})
 }
 
