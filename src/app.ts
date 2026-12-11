@@ -9,7 +9,7 @@ import { globalErrorHandler } from "./app/middleware/globalErrorHandler";
 import { notFound } from "./app/middleware/notFound";
 import { AuthRoutes } from "./app/module/auth/auth.route";
 import { redisClient } from "./app/lib/redis";
-import crypto from "crypto";
+
 
 const app: Application = express();
 
@@ -69,12 +69,12 @@ app.get("/test", (req: Request, res: Response) => {
 	// })
 
 	// Random Digit Generate (min <= n < max)
-	const otp = crypto.randomInt(111111, 1000000); // 111111 <= n < 999999
+	// const otp = crypto.randomInt(111111, 1000000); // 111111 <= n < 999999
 
 	res.json({
 		status: "OK",
 		message: "This routes for testing",
-		data: otp
+		// data: otp
 	});
 });
 

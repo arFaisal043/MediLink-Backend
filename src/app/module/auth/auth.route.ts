@@ -2,7 +2,7 @@ import { NextFunction, Request, Response, Router } from "express";
 import { AuthController } from "./auth.controller";
 import { auth } from "../../middleware/auth.middleware";
 import { Role } from "../../../../generated/prisma/enums";
-import { PatientLoginZodSchema, PatientRegisterZodSchema } from "./auth.validation";
+import { ForgotPasswordZodSchema, PatientLoginZodSchema, PatientRegisterZodSchema, ResetPasswordZodSchema } from "./auth.validation";
 import { catchAsync } from "../../utils/catchAsync";
 import z from "zod";
 import { validateRequest } from "../../middleware/validateRequest";
@@ -23,8 +23,8 @@ router.post("/refresh-token", AuthController.refreshToken);
 
 router.post("/google", AuthController.googleLogin);
 
-router.post("/forgot-password", AuthController.forgotPassword);
+router.post("/forgot-password", validateRequest(ForgotPasswordZodSchema), AuthController.forgotPassword);
 
-router.post("/reset-password", AuthController.resetPassword);
+router.post("/reset-password", validateRequest(ResetPasswordZodSchema), AuthController.resetPassword);
 
 export const AuthRoutes = router;

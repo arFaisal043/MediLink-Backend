@@ -8,12 +8,18 @@ import { prisma } from "../../lib/prisma";
 import { CustomError } from "../../utils/customError";
 import { jwtUtils } from "../../utils/jwt";
 import type {
+	IForgotPasswordPayload,
 	IGoogleLoginPayload,
 	ILoginUserPayload,
 	IRegisterPatientPayload,
 	IRequestUser,
+	IResetPasswordPayload,
 } from "./auth.interface";
 import { googleClient } from "../../lib/google.auth";
+import crypto from "crypto";
+import { redisClient } from "../../lib/redis";
+import { transporter } from "../../lib/nodemailer";
+
 
 const registerPatient = async (payload: IRegisterPatientPayload) => {
 	const { name, password } = payload;
@@ -361,9 +367,123 @@ const googleLogin = async (payload: IGoogleLoginPayload) => {
 	};
 }
 
-const forgotPassword = async () => {}
+const forgotPassword = async (payload: IForgotPasswordPayload) => {
+	const {email} = payload;
 
-const resetPassword = async () => {}
+	const isUserExists = await prisma.user.findUnique({
+		where: {email}
+	});
+
+	if(!isUserExists) {
+		throw new CustomError("User Not Found!", statusCode.NOT_FOUND);
+	}
+
+	if(isUserExists.status === "BLOCKED") {
+		throw new CustomError("User is Blocked!", statusCode.FORBIDDEN);
+	}
+
+	if(!isUserExists.emailVerified) {
+		throw new CustomError("User is Not Verified!", statusCode.FORBIDDEN);
+	}
+
+	if(isUserExists.isDeleted || isUserExists.status === "DELETED") {
+		throw new CustomError("User is Deleted!", statusCode.UNAUTHORIZED);
+	}
+	
+	if(isUserExists.googleId && isUserExists.authProvider === "GOOGLE") {
+		throw new Error("User has Account with Google");
+	}
+
+	// Random 6 Digit Generate (min <= n < max)
+	const otp = crypto.randomInt(111111, 1000000).toString(); // 111111 <= n < 999999 (1000000-1)
+
+	const key = `forgot-password-otp:${isUserExists.email}`;
+
+	// Redis OTP set
+	await redisClient.set(key, otp, {
+		expiration: {
+			type: "EX",
+			value: 5 * 60
+		}
+	});
+
+	// send email for Reset password OTP
+	await transporter.sendMail({
+		from: config.email_sender,
+		to: isUserExists.email,
+		subject: "Forget Password",
+		text: `Your OTP is ${otp}`
+	})
+}
+
+const resetPassword = async (payload: IResetPasswordPayload) => {
+	const {email, newPassword, confirmPassword, otp} = payload;
+
+	const isUserExists = await prisma.user.findUnique({
+		where: {email}
+	});
+
+	if(!isUserExists) {
+		throw new CustomError("User Not Found!", statusCode.NOT_FOUND);
+	}
+
+	if(isUserExists.status === "BLOCKED") {
+		throw new CustomError("User is Blocked!", statusCode.FORBIDDEN);
+	}
+
+	if(!isUserExists.emailVerified) {
+		throw new CustomError("User is Not Verified!", statusCode.FORBIDDEN);
+	}
+
+	if(isUserExists.isDeleted || isUserExists.status === "DELETED") {
+		throw new CustomError("User is Deleted!", statusCode.UNAUTHORIZED);
+	}
+	
+	if(isUserExists.googleId && isUserExists.authProvider === "GOOGLE") {
+		throw new Error("User has Account with Google");
+	}
+
+	const key = `forgot-password-otp:${isUserExists.email}`;
+
+	// Redis OTP get
+	const redisOtp = await redisClient.get(key);
+
+	if(!redisOtp) {
+		throw new CustomError("OTP Not Found!", statusCode.NOT_FOUND);
+	}
+
+	if(redisOtp !== otp) {
+		throw new CustomError("OTP Not Match", statusCode.NOT_FOUND);
+	}
+
+	if(newPassword !== confirmPassword) {
+		throw new CustomError("Password should be same", statusCode.BAD_REQUEST);
+	}
+
+	// new pass hash
+	const hashNewPassword = await bcrypt.hash(newPassword, Number(config.bcrypt_salt_rounds) || 10);
+
+	// update user
+	await prisma.user.update({
+		where: {
+			email: isUserExists.email
+		},
+		data: {
+			password: hashNewPassword
+		}
+	})
+
+	// After update user, delete opt
+	await redisClient.del([key]);
+
+	// send email for Reset password OTP
+	await transporter.sendMail({
+		from: config.email_sender,
+		to: isUserExists.email,
+		subject: "Reset Password Successfully!",
+		text: "Your Password Is Changed"
+	})
+}
 
 export const AuthService = {
 	registerPatient,

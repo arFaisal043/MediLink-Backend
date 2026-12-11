@@ -43,6 +43,7 @@
     "http-status": "^2.1.0",
     "jsonwebtoken": "^9.0.3",
     "morgan": "^1.12.1",
+    "nodemailer": "^10.6.6",
     "pg": "^8.23.1",
     "redis": "^6.4.0",
     "zod": "^4.6.7"
