@@ -31,6 +31,15 @@ export const PatientRegisterZodSchema = z.object({
 	}).optional()
 })
 
+export const PatientEmailVerifyZodSchema = z.object({
+	email: z
+  		.string()
+  		.trim()
+  		.toLowerCase()
+  		.email("Invalid email format"),
+	otp: z.string().length(6)
+})
+
 export const PatientLoginZodSchema = z.object({
 	email: z
   		.string()

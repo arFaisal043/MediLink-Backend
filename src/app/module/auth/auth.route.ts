@@ -2,7 +2,7 @@ import { NextFunction, Request, Response, Router } from "express";
 import { AuthController } from "./auth.controller";
 import { auth } from "../../middleware/auth.middleware";
 import { Role } from "../../../../generated/prisma/enums";
-import { ForgotPasswordZodSchema, PatientLoginZodSchema, PatientRegisterZodSchema, ResetPasswordZodSchema } from "./auth.validation";
+import { ForgotPasswordZodSchema, PatientEmailVerifyZodSchema, PatientLoginZodSchema, PatientRegisterZodSchema, ResetPasswordZodSchema } from "./auth.validation";
 import { catchAsync } from "../../utils/catchAsync";
 import z from "zod";
 import { validateRequest } from "../../middleware/validateRequest";
@@ -10,6 +10,8 @@ import { validateRequest } from "../../middleware/validateRequest";
 const router = Router();
 
 router.post("/register", validateRequest(PatientRegisterZodSchema), AuthController.registerPatient);
+
+router.post("/verify-email", validateRequest(PatientEmailVerifyZodSchema), AuthController.verifyPatientByEMail);
 
 router.post("/login", validateRequest(PatientLoginZodSchema), AuthController.loginUser);
 

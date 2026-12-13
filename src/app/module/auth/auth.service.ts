@@ -14,6 +14,7 @@ import type {
 	IRegisterPatientPayload,
 	IRequestUser,
 	IResetPasswordPayload,
+	IVerifyPatientPayload,
 } from "./auth.interface";
 import { googleClient } from "../../lib/google.auth";
 import crypto from "crypto";
@@ -50,23 +51,136 @@ const registerPatient = async (payload: IRegisterPatientPayload) => {
 		Number(config.bcrypt_salt_rounds) || 10,
 	);
 
+
+	// ________ Store -> 1) Create otp and 2) user data on Redis _________________________
+
+	// 1. Create otp
+	const otp = crypto.randomInt(111111, 1000000).toString();
+
+	const otpKey = `patient-registration-otp:${email}`;
+
+	await redisClient.set(otpKey, otp, {
+		expiration: {
+			type: "EX",
+			value: 5 * 60
+		}
+	})
+
+	// 2. User data
+	const redisPatientDataPayload = {
+		name,
+		email,
+		password: hashPassword,
+		patient: payload.patient
+	}
+
+	const patientRegisterDataKey = `patient-registration-data:${email}`;
+
+	await redisClient.set(patientRegisterDataKey, JSON.stringify(redisPatientDataPayload), {
+		expiration: {
+			type: "EX",
+			value: 5 * 60
+		}
+	})
+
+
+
+	// ________ Send OTP on Gmail _________________________
+
+	// Email Template
+	const templatePath = path.join(process.cwd(), "src/app/templates/verify-email.ejs");
+
+	const html = await ejs.renderFile(templatePath, {
+		appName: 'MediLink - Healthcare Solution',
+  		userName: name,
+  		userEmail: email,
+		otp,
+  		expiryTime: '5 minutes',
+  		supportUrl: 'https://medilink.com/support'
+	})
+
+	// send OTP on email
+	await transporter.sendMail({
+		from: config.email_sender,
+		to: email,
+		subject: "Verify your email address",
+		// html: `<h1>Your OTP is ${otp}</h1>`
+		html
+	})
+};
+
+const verifyPatientByEmail = async (payload: IVerifyPatientPayload) => {
+	const email = payload.email.trim().toLowerCase(); 
+	const otp = payload.otp;
+
+	if (!email) {
+		console.log("Email is required");
+	}
+
+	const patientRegisterDataKey = `patient-registration-data:${email}`;
+	const otpKey = `patient-registration-otp:${email}`;
+
+	// Fetch the pending registration and existing account status concurrently.
+	const [getPatientPayload, isUserExists] = await Promise.all([
+		redisClient.get(patientRegisterDataKey),
+		prisma.user.findUnique({ where: { email } }),
+	]);
+
+	if (isUserExists?.emailVerified) {
+		throw new CustomError("User Already Verified", statusCode.BAD_REQUEST);
+	}
+
+	if (!getPatientPayload) {
+		if (isUserExists?.status === "BLOCKED") {
+			throw new CustomError("User is Blocked!", statusCode.FORBIDDEN);
+		}
+
+		if (isUserExists?.isDeleted || isUserExists?.status === "DELETED") {
+			throw new CustomError("User is Deleted!", statusCode.UNAUTHORIZED);
+		}
+
+		throw new CustomError("User Not Found!", statusCode.NOT_FOUND);
+	}
+
+	const redisOtp = await redisClient.get(otpKey);
+
+	if(!redisOtp) {
+		throw new CustomError("OTP Not Found!", statusCode.NOT_FOUND);
+	}
+
+	if(redisOtp !== otp) {
+		throw new CustomError("OTP Not Match", statusCode.NOT_FOUND);
+	}
+
+	// parse bcz in redis data store into strigfy 
+	const patientPayload = JSON.parse(getPatientPayload);
+
+
+
 	// _________ Create user
 	const createUser = await prisma.user.create({
 		data: {
-			name,
-			email,
-			password: hashPassword,
+			name: patientPayload.name,
+			email: patientPayload.email,
+			password: patientPayload.password,
 			role: Role.PATIENT,
 			status: UserStatus.ACTIVE,
-			emailVerified: false,
+			emailVerified: true,
 			patient: {
-				create: { ...payload.patient, name, email },
+				create: { 
+					...patientPayload.patient, 
+					name: patientPayload.name, 
+					email: patientPayload.email 
+				},
 			},
 		},
 		// for not show pass on response
 		omit: { password: true },
 		include: { patient: true },
 	});
+
+	await redisClient.del(otpKey);
+	await redisClient.del(patientRegisterDataKey);
 
 	const { patient, ...user } = createUser;
 
@@ -97,7 +211,7 @@ const registerPatient = async (payload: IRegisterPatientPayload) => {
 		accessToken,
 		refreshToken,
 	};
-};
+}
 
 const loginUser = async (payload: ILoginUserPayload) => {
 	const { password } = payload;
@@ -396,7 +510,7 @@ const forgotPassword = async (payload: IForgotPasswordPayload) => {
 		throw new Error("User has Account with Google");
 	}
 
-	// Random 6 Digit Generate (min <= n < max)
+	// Random 6 Digit Generate using crypto (min <= n < max)
 	const otp = crypto.randomInt(111111, 1000000).toString(); // 111111 <= n < 999999 (1000000-1)
 
 	const key = `forgot-password-otp:${isUserExists.email}`;
@@ -413,7 +527,7 @@ const forgotPassword = async (payload: IForgotPasswordPayload) => {
 	const templatePath = path.join(process.cwd(), "src/app/templates/forgot-password.ejs");
 
 	const html = await ejs.renderFile(templatePath, {
-		appName: 'AR Faisal',
+		appName: 'MediLink - Healthcare Solution',
   		userName: isUserExists.name,
   		userEmail: isUserExists.email,
   		otp: otp,            
@@ -458,9 +572,10 @@ const resetPassword = async (payload: IResetPasswordPayload) => {
 		throw new Error("User has Account with Google");
 	}
 
-	const key = `forgot-password-otp:${isUserExists.email}`;
+	// Redis OTP
 
-	// Redis OTP get
+	const key = `forgot-password-otp:${isUserExists.email}`;
+ 
 	const redisOtp = await redisClient.get(key);
 
 	if(!redisOtp) {
@@ -496,7 +611,7 @@ const resetPassword = async (payload: IResetPasswordPayload) => {
 	const templatePath = path.join(process.cwd(), "src/app/templates/reset-password.ejs");
 
 	const html = await ejs.renderFile(templatePath, {
-		appName: 'AR Faisal',
+		appName: 'MediLink - Healthcare Solution',
   		userName: isUserExists.name,
   		userEmail: isUserExists.email,
 		changedAt: new Date().toUTCString(),
@@ -516,6 +631,7 @@ const resetPassword = async (payload: IResetPasswordPayload) => {
 
 export const AuthService = {
 	registerPatient,
+	verifyPatientByEmail,
 	loginUser,
 	getMe,
 	refreshToken,

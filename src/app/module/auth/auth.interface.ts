@@ -10,6 +10,11 @@ export interface IRegisterPatientPayload {
 	}
 }
 
+export interface IVerifyPatientPayload {
+	email: string;
+	otp: string;
+}
+
 export interface ILoginUserPayload {
 	email: string;
 	password: string;

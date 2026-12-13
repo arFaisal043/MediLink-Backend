@@ -9,16 +9,22 @@ import { PatientRegisterZodSchema } from "./auth.validation";
 
 
 const registerPatient = catchAsync(async (req: Request, res: Response) => {
-	// const payload = req.body;
-	// const payload = PatientRegisterZodSchema.safeParse(req.body);
-
-	// if(!payload.success) {
-	// 	throw new Error(payload.error.issues[0]?.message);
-	// }
-
 	const payload = req.body;
 
-	const result = await AuthService.registerPatient(payload);
+	await AuthService.registerPatient(payload);
+
+	sendResponse(res, {
+		statusCode: httpStatus.CREATED,
+		success: true,
+		message: "Send Verification OTP Code on Gmail",
+		data: null,
+	});
+});
+
+const verifyPatientByEMail = catchAsync(async (req: Request, res: Response) => {
+	const payload = req.body;
+
+	const result = await AuthService.verifyPatientByEmail(payload);
 
 	const { accessToken, refreshToken, user, patient } = result;
 
@@ -39,15 +45,15 @@ const registerPatient = catchAsync(async (req: Request, res: Response) => {
 	sendResponse(res, {
 		statusCode: httpStatus.CREATED,
 		success: true,
-		message: "Patient registered successfully",
+		message: "User Registration Successfully!",
 		data: {
 			accessToken,
 			refreshToken,
 			user,
-			patient,
-		},
+			patient
+		}
 	});
-});
+})
 
 const loginUser = catchAsync(async (req: Request, res: Response) => {
 	const payload = req.body;
@@ -186,6 +192,7 @@ const resetPassword = catchAsync(async (req: Request, res: Response) => {
 
 export const AuthController = {
 	registerPatient,
+	verifyPatientByEMail,
 	loginUser,
 	getMe,
 	refreshToken,
