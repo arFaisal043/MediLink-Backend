@@ -81,102 +81,22 @@ Base path: `/api/v1/auth`
 
 ### Auth Architecture & Flow Diagrams
 
-#### 1. High-Level Auth Architecture
-
-```mermaid
-flowchart LR
-    Client["Client (Next.js / Browser)"] -->|"HTTPS + Cookies / Bearer"| Guard["Helmet + Rate Limiter + CORS"]
-    Guard --> Router["/api/v1/auth Router"]
-    Router --> Zod["Zod Validation Middleware"]
-    Router --> RBAC["auth(...roles) Middleware"]
-    Zod --> Controller["AuthController"]
-    RBAC --> Controller
-    Controller --> Service["AuthService"]
-    Service -->|"Users & Patients"| Postgres[("PostgreSQL (Prisma)")]
-    Service -->|"OTP & Pending Reg (5m TTL)"| Redis[("Redis")]
-    Service -->|"Verify ID Token"| Google["Google OAuth2"]
-    Service -->|"EJS Templates"| Mailer["Nodemailer (Gmail)"]
-```
-
-#### 2. Email Registration & Verification (Why Redis Before Database?)
+#### 1. Email Registration & Verification (Why Redis Before Database?)
 
 **Problem:** Saving user credentials directly to PostgreSQL during `/register` before email verification creates unverified/spam rows in the database, lets unverified signups block real email addresses, and requires extra cleanup logic.
 
 **Solution:** Temporarily store the hashed registration payload and 6-digit OTP in **Redis** with a 5-minute TTL. Only after the user verifies the OTP at `/verify-email` is the account persisted in PostgreSQL, auto-logged in with cookies, and cleared from Redis—otherwise Redis auto-expires it.
 
-```mermaid
-sequenceDiagram
-    actor U as User
-    participant API as Backend (/api/v1/auth)
-    participant R as Redis (TTL: 5 min)
-    participant Mail as Gmail (Nodemailer)
-    participant DB as PostgreSQL (Prisma)
+![Email Verification Flow](./docs/auth-diagrams/email-verification-flow.png)
 
-    U->>API: POST /register (name, email, password, patient?)
-    API->>DB: Check if email already exists
-    DB-->>API: Not found
-    API->>API: Hash password (bcrypt) & generate 6-digit OTP
-    API->>R: SET otp & hashed registration data (EX 300s)
-    API->>Mail: Send verify-email.ejs (OTP)
-    API-->>U: 201 Created ("Send Verification OTP Code on Gmail")
-
-    U->>API: POST /verify-email (email, otp)
-    API->>R: GET registration data & OTP
-    API->>API: Compare OTP
-    API->>DB: Create User (emailVerified: true) + Patient
-    API->>R: DEL otp & registration data
-    API->>Mail: Send welcome.ejs
-    API-->>U: Set httpOnly cookies (accessToken, refreshToken) + Auto Login
-```
-
-#### 3. Google OAuth 2.0 Login & Credential Linking
+#### 2. Google OAuth 2.0 Login & Credential Linking
 
 Handles both brand-new Google users and the **edge case** where a user previously registered with email/password (`CREDENTIAL`) and later logs in with Google (`googleId` is linked to the existing verified account).
 
-```mermaid
-flowchart TD
-    A["Client clicks 'Login with Google'"] --> B["Google returns Google ID Token"]
-    B --> C["POST /api/v1/auth/google { idToken }"]
-    C --> D["OAuth2Client.verifyIdToken()"]
-    D --> E{"User exists with email + googleId?"}
-    E -- Yes --> F["Check ACTIVE / not deleted"]
-    E -- No --> G{"Verified CREDENTIAL user exists with same email?"}
-    G -- Yes --> H["Check verified, ACTIVE, not deleted"]
-    H --> I["Link googleId to existing User in DB"]
-    I --> F
-    G -- No --> J["Create User (role: PATIENT, authProvider: GOOGLE, emailVerified: true) + Patient"]
-    J --> F
-    F --> K["Issue accessToken & refreshToken (httpOnly cookies)"]
-    K --> L["Redirect to /dashboard"]
-```
+![Google Auth Flow](./docs/auth-diagrams/google-auth-flow.png)
 
-#### 4. Forgot Password & Reset Password Flow
+#### 3. Forgot Password & Reset Password Flow
 
 Uses **Redis** (in-memory RAM) for fast, auto-expiring temporary OTP storage, pre-fills the user's email in the reset route query string, and sends a security confirmation email once changed.
 
-```mermaid
-sequenceDiagram
-    actor U as User
-    participant UI as Frontend (/login -> /forget-password -> /reset-password)
-    participant API as Backend (/api/v1/auth)
-    participant R as Redis (TTL: 5 min)
-    participant DB as PostgreSQL (Prisma)
-    participant Mail as Gmail (Nodemailer)
-
-    U->>UI: Click "Forget Password" & submit email
-    UI->>API: POST /forgot-password { email }
-    API->>DB: Verify user exists, verified, active, & non-Google
-    API->>R: SET forgot-password-otp:{email} (EX 300s)
-    API->>Mail: Send forgot-password.ejs (6-digit OTP)
-    API-->>UI: 200 OK
-    UI->>UI: Navigate to /reset-password?email=user@example.com
-
-    U->>UI: Enter OTP, newPassword, confirmPassword
-    UI->>API: POST /reset-password
-    API->>R: GET & verify OTP
-    API->>API: Validate password match & hash with bcrypt
-    API->>DB: Update User.password
-    API->>R: DEL forgot-password-otp:{email}
-    API->>Mail: Send reset-password.ejs ("Your Password is Changed")
-    API-->>UI: 200 OK -> Redirect to /login
-```
+![Forgot and Reset Password Flow](./docs/auth-diagrams/forgot-reset-password-flow.jpg)

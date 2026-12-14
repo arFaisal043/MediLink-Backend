@@ -182,6 +182,33 @@ const verifyPatientByEmail = async (payload: IVerifyPatientPayload) => {
 	await redisClient.del(otpKey);
 	await redisClient.del(patientRegisterDataKey);
 
+	// ________ Welcome Mail _________________________
+
+	// Email Template
+	const templatePath = path.join(process.cwd(), "src/app/templates/welcome.ejs");
+
+	const html = await ejs.renderFile(templatePath, {
+  		appName: 'MediLink - Healthcare Solution',
+  		userName: patientPayload.name,
+  		userEmail: patientPayload.email,
+  		dashboardUrl: 'https://medilink.com/api/v1/dashboard',
+  		supportEmail: 'support@medilink.com',
+  		supportUrl: 'https://medilink.com/support',
+  		steps: [                                   
+    		'Complete your profile',
+    		'Explore the dashboard',
+    		'Book your first appointment'
+  		]
+	});
+
+	// send OTP on email
+	await transporter.sendMail({
+		from: config.email_sender,
+		to: email,
+		subject: 'Welcome to MediLink - Healthcare Solution',
+		html
+	})
+
 	const { patient, ...user } = createUser;
 
 	const jwtPayload = {
@@ -428,21 +455,48 @@ const googleLogin = async (payload: IGoogleLoginPayload) => {
 			// if user not registered by credential and also google auth
 
 			user = await prisma.user.create({
-			data: {
-				name: googleIdTokenPayload.name,
-				email: googleIdTokenPayload.email,
-				role: Role.PATIENT,
-				googleId: googleIdTokenPayload.sub,
-				authProvider: AuthProvider.GOOGLE,
-				emailVerified: true,
-				patient: {
-					create: {
-						name: googleIdTokenPayload.name,
-						email: googleIdTokenPayload.email,
+				data: {
+					name: googleIdTokenPayload.name,
+					email: googleIdTokenPayload.email,
+					role: Role.PATIENT,
+					googleId: googleIdTokenPayload.sub,
+					authProvider: AuthProvider.GOOGLE,
+					emailVerified: true,
+					patient: {
+						create: {
+							name: googleIdTokenPayload.name,
+							email: googleIdTokenPayload.email,
+						}
 					}
 				}
-			}
-		})
+			})
+
+			// ________ Welcome Mail _________________________
+
+			// Email Template
+			const templatePath = path.join(process.cwd(), "src/app/templates/welcome.ejs");
+
+			const html = await ejs.renderFile(templatePath, {
+  				appName: 'MediLink - Healthcare Solution',
+  				userName: user.name,
+  				userEmail: user.email,
+  				dashboardUrl: 'https://medilink.com/api/v1/dashboard',
+  				supportEmail: 'support@medilink.com',
+  				supportUrl: 'https://medilink.com/support',
+  				steps: [                                   
+    				'Complete your profile',
+    				'Explore the dashboard',
+    				'Book your first appointment'
+  				]
+			});
+
+			// send OTP on email
+			await transporter.sendMail({
+				from: config.email_sender,
+				to: user.email,
+				subject: 'Welcome to MediLink - Healthcare Solution',
+				html
+			})
 		}
 	}
 
